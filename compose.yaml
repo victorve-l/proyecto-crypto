@@ -106,6 +106,19 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
 
+  # Herramienta (no arranca con `up`): genera data/precios_diarios.csv, la copia de
+  # respaldo que usa backfill si CoinGecko no responde. Uso: docker compose run --rm exportar
+  exportar:
+    <<: *app
+    command: ["python", "exportar_datos.py"]
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      mysql:
+        condition: service_healthy
+    profiles: ["herramientas"]
+    restart: "no"
+
 volumes:
   mysql_data:
   model_store:

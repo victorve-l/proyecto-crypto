@@ -11,6 +11,7 @@ import os
 import sys
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -20,6 +21,8 @@ import yaml
 from db import asegurar_esquema, conectar
 
 API_BASE = "https://api.coingecko.com/api/v3"
+# Copia de respaldo incluida en el repositorio (se genera con: docker compose run --rm exportar)
+RESPALDO = Path(__file__).parent / "data" / "precios_diarios.csv"
 
 
 def cargar_params():
@@ -81,6 +84,32 @@ def guardar(df: pd.DataFrame) -> int:
     return len(filas)
 
 
+def cargar_respaldo(monedas) -> int:
+    """Si CoinGecko no responde, carga la copia de datos incluida en el repositorio.
+
+    Así el proyecto se puede reproducir aunque la red bloquee la API
+    (por ejemplo, error 403 en algunas redes institucionales).
+    """
+    if not RESPALDO.exists():
+        print(f"[backfill] No existe el archivo de respaldo {RESPALDO}.")
+        return 0
+    df = pd.read_csv(RESPALDO)
+    df = df[df["criptomoneda"].isin(monedas)]
+    n = guardar(df)
+    print(f"[backfill] Se cargaron {n} registros del respaldo data/precios_diarios.csv "
+          f"({df['fecha'].min()} a {df['fecha'].max()}).")
+    return n
+
+
+def registros_por_moneda() -> dict:
+    conexion = conectar()
+    with conexion.cursor() as cursor:
+        cursor.execute("SELECT criptomoneda, COUNT(*) FROM precios_diarios GROUP BY criptomoneda")
+        conteo = dict(cursor.fetchall())
+    conexion.close()
+    return conteo
+
+
 def actualizar_vol_real(horizonte: int):
     """Monitoreo: calcula la volatilidad real de predicciones que ya maduraron."""
     conexion = conectar()
@@ -124,6 +153,13 @@ def main():
             print(f"[backfill] Error al descargar {moneda}: {e}")
         time.sleep(params["datos"]["pausa_entre_llamadas_s"])
 
+    # Respaldo: monedas que no se pudieron descargar y que no tienen datos de antes
+    conteo = registros_por_moneda()
+    sin_datos = [m for m in params["datos"]["monedas"] if conteo.get(m, 0) == 0]
+    if sin_datos:
+        print(f"[backfill] CoinGecko no respondió para {sin_datos}; se usará el respaldo del repositorio.")
+        cargar_respaldo(sin_datos)
+
     maduras = actualizar_vol_real(params["variables"]["horizonte_dias"])
     print(f"[backfill] Predicciones de la API evaluadas con su valor real: {maduras}")
 
@@ -135,8 +171,9 @@ def main():
     conexion.close()
     print(f"[backfill] {datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC · registros en precios_diarios: {existentes}")
     if existentes == 0:
-        print("[backfill] No hay datos para entrenar. Revisa tu conexión a internet "
-              "(algunas redes institucionales bloquean CoinGecko con error 403).")
+        print("[backfill] No hay datos para entrenar: CoinGecko no respondió y no se encontró "
+              "data/precios_diarios.csv. Revisa tu conexión a internet (algunas redes "
+              "institucionales bloquean CoinGecko con error 403).")
         sys.exit(1)
 
 
