@@ -71,7 +71,7 @@ Cuando `train` termine, abre:
 - **API (documentación interactiva):** http://localhost:8000/docs
 - **Predicción directa:** http://localhost:8000/predict?moneda=bitcoin
 
-> **Nota de red:** algunas redes institucionales bloquean CoinGecko (error 403). Si `backfill` falla, usa otra red. Opcionalmente puedes poner una clave gratuita de CoinGecko en `COINGECKO_API_KEY` dentro de `.env`.
+> **Nota de red:** si CoinGecko no responde (por ejemplo, algunas redes institucionales lo bloquean con error 403), `backfill` usa automáticamente la copia de datos incluida en el repositorio (`data/precios_diarios.csv`), así que el proyecto arranca igual. Opcionalmente puedes poner una clave gratuita de CoinGecko en `COINGECKO_API_KEY` dentro de `.env`.
 
 ### Comandos útiles
 
@@ -83,14 +83,27 @@ docker compose logs train                          # Métricas del último entre
 docker compose exec mysql mysql -u dash_user -p agricultura   # Consultar MySQL (contraseña: la de tu .env)
 docker compose down                                # Apagar (conserva datos y modelos)
 docker compose down -v                             # Apagar y borrar todo para empezar de cero
+docker compose run --rm exportar                   # Actualizar la copia de respaldo data/precios_diarios.csv
 ```
+
+### Solución de problemas
+
+| Síntoma | Causa probable | Qué hacer |
+|---|---|---|
+| `failed to connect to the docker API` | Docker Desktop no está abierto | Abre Docker Desktop, espera a que diga *Engine running* y vuelve a ejecutar el comando |
+| `Define MYSQL_PASSWORD en .env` | Falta el archivo `.env` | Ejecuta `cp .env.example .env` (Windows: `Copy-Item .env.example .env`) |
+| `port is already allocated` (8050, 8000) | Otro programa usa ese puerto | Cierra ese programa, o cambia el primer número del puerto en `compose.yaml` (por ejemplo `"127.0.0.1:8051:8050"`) |
+| `api` o `dash` no aparecen en `docker compose ps` | `backfill` o `train` terminaron con error | Revisa el motivo con `docker compose logs backfill train` |
+| `backfill` muestra `Error al descargar … 403` | La red bloquea CoinGecko | No hace falta hacer nada: se usa la copia `data/precios_diarios.csv`. Si quieres datos actuales, usa otra red y ejecuta `docker compose run --rm backfill` |
+| La API responde `Todavía no hay un modelo entrenado` | `train` aún no termina | Espera un minuto; revisa el avance con `docker compose logs -f train` |
+| Quiero empezar de cero | Datos o modelos anteriores | `docker compose down -v` y luego `docker compose up -d --build` |
 
 ## 4. Etapas de MLOps y dónde se implementa cada una
 
 | Etapa | Implementación | Evidencia |
 |---|---|---|
 | 1. Definición del problema | Predecir la volatilidad de 7 días (regresión) y compararla con un modelo base | Esta sección y el artículo |
-| 2. Obtención de datos | [`backfill.py`](backfill.py): descarga idempotente desde `/coins/{id}/market_chart` | Tabla `precios_diarios`, `docker compose logs backfill` |
+| 2. Obtención de datos | [`backfill.py`](backfill.py): descarga idempotente desde `/coins/{id}/market_chart`; si la API no responde, usa la copia [`data/precios_diarios.csv`](data/precios_diarios.csv) | Tabla `precios_diarios`, `docker compose logs backfill` |
 | 3. Validación y preparación | [`features.py`](features.py): elimina duplicados, nulos y precios inválidos; calcula rendimientos, volatilidad de 7/14/30 días, momentum y volumen relativo | Pruebas en [`tests/`](tests/test_pipeline.py) |
 | 4. Entrenamiento | [`train.py`](train.py): Random Forest con separación temporal (el último 20 % de las fechas es prueba, para no usar el futuro) | `docker compose logs train` |
 | 5. Evaluación | MAE, RMSE y R² contra el modelo base de persistencia (volatilidad futura = volatilidad de los últimos 7 días) | Tabla `predicciones_prueba` y gráfica del dashboard |
@@ -129,6 +142,8 @@ FROM predicciones WHERE vol_real IS NOT NULL GROUP BY criptomoneda;
 
 ```
 ├── backfill.py          # Obtención de datos históricos
+├── exportar_datos.py    # Genera la copia de respaldo data/precios_diarios.csv
+├── data/                # Copia de respaldo de los datos (por si CoinGecko no responde)
 ├── features.py          # Validación y variables (compartido por train y api)
 ├── train.py             # Entrenamiento, evaluación, versionado y registro
 ├── api.py               # API de predicción (FastAPI)
