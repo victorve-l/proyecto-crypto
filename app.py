@@ -4,12 +4,14 @@ from dash import dcc, html, Input, Output
 import mysql.connector
 import pandas as pd
 import plotly.graph_objects as go
+import requests
 
 # Conexión a MySQL
 DB_HOST = os.getenv("DB_HOST", "mysql")
 DB_USER = os.getenv("DB_USER", "dash_user")
-DB_PASSWORD = os.getenv("DB_PASSWORD", "DashDemo2026_local")
+DB_PASSWORD = os.environ["DB_PASSWORD"]  # Se define en .env; no hay contraseñas en el código
 DB_NAME = os.getenv("DB_NAME", "agricultura")
+API_URL = os.getenv("API_URL", "http://api:8000")
 
 # 1. Importar la tipografía "Plus Jakarta Sans" y "Inter" directamente de Google Fonts
 GOOGLE_FONTS = (
@@ -29,6 +31,28 @@ CRYPTO_THEME = {
     "ethereum": {"color": "#627EEA", "label": "Ethereum (ETH)"},
     "solana": {"color": "#14F195", "label": "Solana (SOL)"},
 }
+
+CARD_STYLE = {
+    "maxWidth": "1100px",
+    "margin": "20px auto 0 auto",
+    "backgroundColor": "#161b22",
+    "padding": "24px",
+    "borderRadius": "14px",
+    "border": "1px solid #30363d",
+    "boxShadow": "0 8px 24px rgba(0,0,0,0.3)",
+}
+
+
+def stat_box(titulo, valor_id):
+    return html.Div(
+        style={"flex": "1", "minWidth": "200px", "backgroundColor": "#0d1117", "border": "1px solid #30363d",
+               "borderRadius": "10px", "padding": "14px 16px"},
+        children=[
+            html.Div(titulo, style={"color": "#8b949e", "fontSize": "0.82rem", "fontWeight": "600"}),
+            html.Div(id=valor_id, style={"fontSize": "1.45rem", "fontWeight": "700", "marginTop": "6px"}),
+        ],
+    )
+
 
 app.layout = html.Div(
     style={
@@ -131,6 +155,30 @@ app.layout = html.Div(
                 ),
             ],
         ),
+        # Sección del modelo de volatilidad (MLOps)
+        html.Div(
+            style=CARD_STYLE,
+            children=[
+                html.H2("Modelo de volatilidad (MLOps)", style={"margin": "0 0 4px 0", "fontSize": "1.3rem", "fontWeight": "700"}),
+                html.P(
+                    "Random Forest que predice la volatilidad de los próximos 7 días. Servido por la API (FastAPI) y monitoreado en MySQL.",
+                    style={"color": "#8b949e", "margin": "0 0 16px 0", "fontSize": "0.9rem"},
+                ),
+                html.Div(
+                    style={"display": "flex", "gap": "12px", "flexWrap": "wrap", "marginBottom": "16px"},
+                    children=[
+                        stat_box("Volatilidad predicha (próx. 7 días)", "kpi-prediccion"),
+                        stat_box("Volatilidad últimos 7 días", "kpi-actual"),
+                        stat_box("Modelo en producción", "kpi-version"),
+                        stat_box("MAE prueba: modelo vs. base", "kpi-mae"),
+                    ],
+                ),
+                dcc.Graph(id="model-graph", config={"displayModeBar": False}),
+                html.Div(id="monitor-footer", style={"textAlign": "center", "marginTop": "12px", "fontSize": "0.88rem",
+                                                     "color": "#8b949e", "borderTop": "1px solid #21262d", "paddingTop": "12px"}),
+            ],
+        ),
+        dcc.Interval(id="model-interval", interval=60 * 1000, n_intervals=0),
         # Polling cada 10 segundos
         dcc.Interval(id="interval-component", interval=10 * 1000, n_intervals=0),
     ],
@@ -242,6 +290,68 @@ def update_graph(selected_crypto, n):
     )
 
     return fig, footer_text
+
+
+@app.callback(
+    [Output("kpi-prediccion", "children"), Output("kpi-actual", "children"), Output("kpi-version", "children"),
+     Output("kpi-mae", "children"), Output("model-graph", "figure"), Output("monitor-footer", "children")],
+    [Input("crypto-selector", "value"), Input("model-interval", "n_intervals")],
+)
+def update_model(selected_crypto, n):
+    theme = CRYPTO_THEME.get(selected_crypto, {"color": "#58a6ff", "label": selected_crypto})
+    fig = go.Figure()
+    fig.update_layout(
+        template="plotly_dark", paper_bgcolor="#161b22", plot_bgcolor="#161b22",
+        font=dict(family="'Plus Jakarta Sans', sans-serif", color="#c9d1d9"),
+        margin=dict(l=40, r=30, t=45, b=40), legend=dict(orientation="h", y=-0.15),
+        title=dict(text=f"Evaluación en datos de prueba: {theme['label']}", font=dict(size=16, color="#f0f6fc")),
+        xaxis=dict(gridcolor="#21262d"), yaxis=dict(gridcolor="#21262d", title="Volatilidad diaria (%)"),
+    )
+
+    # 1. Predicción en vivo desde la API
+    try:
+        r = requests.get(f"{API_URL}/predict", params={"moneda": selected_crypto}, timeout=10)
+        r.raise_for_status()
+        p = r.json()
+        kpi_pred = f"{p['volatilidad_predicha_pct']:.2f} %"
+        kpi_actual = f"{p['volatilidad_ultimos_7d_pct']:.2f} %"
+    except Exception:
+        kpi_pred, kpi_actual = "API no disponible", "—"
+
+    # 2. Métricas del modelo y evaluación en el conjunto de prueba (MySQL)
+    kpi_version, kpi_mae, footer = "—", "—", "Sin modelo registrado todavía."
+    try:
+        conn = mysql.connector.connect(host=DB_HOST, user=DB_USER, password=DB_PASSWORD, database=DB_NAME)
+        modelo = pd.read_sql(
+            "SELECT version, mae, mae_baseline, fecha_entrenamiento FROM modelos "
+            "ORDER BY en_produccion DESC, version DESC LIMIT 1", conn)
+        if not modelo.empty:
+            m = modelo.iloc[0]
+            version = int(m["version"])
+            mejora = (1 - m["mae"] / m["mae_baseline"]) * 100
+            kpi_version = f"v{version}"
+            kpi_mae = f"{m['mae']:.2f} vs {m['mae_baseline']:.2f} ({mejora:+.0f} %)"
+            prueba = pd.read_sql(
+                "SELECT fecha, vol_real, vol_predicha, vol_baseline FROM predicciones_prueba "
+                "WHERE version_modelo = %s AND criptomoneda = %s ORDER BY fecha", conn, params=[version, selected_crypto])
+            fig.add_trace(go.Scatter(x=prueba["fecha"], y=prueba["vol_real"], name="Real", line=dict(color="#f0f6fc", width=2)))
+            fig.add_trace(go.Scatter(x=prueba["fecha"], y=prueba["vol_predicha"], name="Modelo (Random Forest)",
+                                     line=dict(color=theme["color"], width=2.5)))
+            fig.add_trace(go.Scatter(x=prueba["fecha"], y=prueba["vol_baseline"], name="Modelo base (últimos 7 días)",
+                                     line=dict(color="#8b949e", width=1.5, dash="dot")))
+            monitoreo = pd.read_sql(
+                "SELECT COUNT(*) AS total, SUM(vol_real IS NOT NULL) AS evaluadas, "
+                "AVG(ABS(vol_real - vol_predicha)) AS mae_prod FROM predicciones", conn)
+            t = monitoreo.iloc[0]
+            evaluadas = int(t["evaluadas"] or 0)
+            mae_prod = f"{t['mae_prod']:.2f}" if evaluadas else "pendiente (se evalúan 7 días después)"
+            footer = (f"Entrenado: {pd.to_datetime(m['fecha_entrenamiento']):%Y-%m-%d %H:%M} UTC  •  "
+                      f"Predicciones servidas: {int(t['total'] or 0)}  •  Evaluadas: {evaluadas}  •  MAE en producción: {mae_prod}")
+        conn.close()
+    except Exception as e:
+        footer = f"No se pudo leer el registro de modelos: {e}"
+
+    return kpi_pred, kpi_actual, kpi_version, kpi_mae, fig, footer
 
 
 if __name__ == "__main__":
