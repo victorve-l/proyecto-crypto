@@ -14,3 +14,9 @@ venv/
 .env
 # Modelos entrenados (se generan con: docker compose run --rm train)
 modelos/
+
+# Archivos temporales de LaTeX
+docs/latex/*.aux
+docs/latex/*.log
+docs/latex/*.out
+docs/latex/*.toc

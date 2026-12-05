@@ -1,0 +1,154 @@
+\documentclass[11pt]{article}
+\input{encabezado.tex}
+
+\begin{document}
+
+\portada{Evidencias de la aplicación de las etapas de MLOps}{Predicción de volatilidad de criptomonedas con Random Forest, FastAPI y Docker}
+
+\section*{Introducción}
+
+Este documento reúne las evidencias de cada etapa del ciclo de vida de MLOps aplicada en el proyecto. El sistema predice la volatilidad de los próximos 7 días de Bitcoin, Ethereum y Solana, y está compuesto por siete servicios orquestados con Docker Compose. Las capturas se tomaron el 4 de diciembre de 2026 al ejecutar el proyecto desde cero, con los comandos \texttt{docker compose down -v} y \texttt{docker compose up -d --build}.
+
+\subsection*{Resumen de etapas y evidencias}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\linewidth}{@{}l l X@{}}
+\toprule
+\textbf{Etapa} & \textbf{Implementación} & \textbf{Evidencia en este documento} \\
+\midrule
+1. Definición del problema & \texttt{README.md} & Sección 1 \\
+2. Obtención de datos & \texttt{backfill.py} & Figura 2 (logs de \texttt{backfill}) \\
+3. Validación y preparación & \texttt{features.py} & Sección 3 y pruebas en \texttt{tests/} \\
+4. Entrenamiento & \texttt{train.py}, \texttt{params.yaml} & Figura 2 (logs de \texttt{train}) \\
+5. Evaluación & \texttt{train.py} & Tabla 2 \\
+6. Versionado y registro & Tabla \texttt{modelos} (MySQL) & Figuras 3 y 4 \\
+7. Despliegue & \texttt{api.py} & Documento complementario \\
+8. Monitoreo & Tabla \texttt{predicciones} & Figura 5 \\
+9. Automatización & \texttt{programador.py}, GitHub Actions & Figura 6 \\
+10. Reproducibilidad & \texttt{Dockerfile}, \texttt{compose.yaml} & Figuras 1 y 7 \\
+\bottomrule
+\end{tabularx}
+\caption{Etapas de MLOps, archivo donde se implementan y evidencia correspondiente.}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{diagrama_arquitectura.png}
+\caption{Arquitectura del sistema: siete servicios orquestados con Docker Compose. \texttt{backfill} y \texttt{train} se ejecutan una vez y terminan; los demás permanecen activos.}
+\end{figure}
+
+\section{Definición del problema}
+
+El problema se plantea como una regresión: predecir la desviación estándar de los rendimientos diarios de los próximos 7 días, expresada en porcentaje. Como referencia se usa un modelo base de persistencia, que supone que la volatilidad de la próxima semana será igual a la de la semana anterior. Un modelo que no supere esta referencia no se considera útil.
+
+\section{Obtención de datos}
+
+El script \texttt{backfill.py} descarga un año de precios diarios desde el endpoint \texttt{/coins/\{id\}/market\_chart} de la API de CoinGecko, con una llamada por moneda. Los datos se guardan en la tabla \texttt{precios\_diarios} de MySQL, que tiene una llave primaria compuesta por fecha y moneda. La inserción usa \texttt{INSERT \dots{} ON DUPLICATE KEY UPDATE}, por lo que el proceso es idempotente. Si la API no responde, el script carga la copia de respaldo \texttt{data/precios\_diarios.csv} incluida en el repositorio.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{captura1_logs_backfill_train.png}
+\caption{Salida de \texttt{docker compose logs backfill train}: descarga de 365 días por moneda (1,095 registros), entrenamiento, métricas frente al modelo base y registro de la versión 1 en producción.}
+\end{figure}
+
+\section{Validación y preparación de los datos}
+
+El módulo \texttt{features.py} elimina registros duplicados, valores nulos y precios no válidos, y después calcula las variables del modelo:
+
+\begin{itemize}[itemsep=0pt]
+  \item rendimiento logarítmico diario y su valor absoluto;
+  \item rendimiento acumulado de 7 días;
+  \item volatilidad de 7, 14 y 30 días;
+  \item volumen relativo a su promedio de 30 días;
+  \item codificación \emph{one-hot} de la moneda.
+\end{itemize}
+
+El mismo módulo se usa en el entrenamiento y en la API, lo que evita diferencias entre las variables de entrenamiento y las de producción. Las pruebas automáticas de \texttt{tests/test\_pipeline.py} verifican la limpieza de datos y que el objetivo use únicamente información futura.
+
+\section{Entrenamiento}
+
+El script \texttt{train.py} entrena un \texttt{RandomForestRegressor} de scikit-learn con 300 árboles, profundidad máxima de 8 y un mínimo de 5 muestras por hoja. La separación entre entrenamiento y prueba es temporal: el último 20\,\% de las fechas se reserva para evaluación, con lo que se evita la fuga de información. Los hiperparámetros y la semilla aleatoria se definen en \texttt{params.yaml}. La Figura 2 muestra la ejecución del entrenamiento.
+
+\section{Evaluación}
+
+El modelo se evaluó con 198 observaciones posteriores al 24 de septiembre de 2026 y se comparó con el modelo base.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{Modelo} & \textbf{MAE} & \textbf{RMSE} & \textbf{R\textsuperscript{2}} \\
+\midrule
+Modelo base (volatilidad de los últimos 7 días) & 1.165 & 1.540 & --- \\
+Random Forest & \textbf{1.011} & \textbf{1.357} & $-0.217$ \\
+\bottomrule
+\end{tabular}
+\caption{Métricas en el periodo de prueba. El Random Forest reduce el MAE en 13.2\,\% frente al modelo base.}
+\end{table}
+
+\section{Versionado y registro del modelo}
+
+Cada entrenamiento guarda el modelo como \texttt{modelo\_vN.joblib} y lo registra en la tabla \texttt{modelos} de MySQL con la fecha, los hiperparámetros, las métricas y la ruta del archivo. Una compuerta de calidad solo promueve una versión a producción si supera al modelo base y no empeora a la versión anterior.
+
+La Figura 3 muestra el registro después del primer entrenamiento: la versión 1 superó al modelo base y quedó en producción.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\linewidth]{captura5_mysql_modelos.png}
+\caption{Registro tras el primer entrenamiento: versión 1 en producción (MAE 1.011 frente a 1.165 del modelo base).}
+\end{figure}
+
+Después se ejecutó un reentrenamiento con \texttt{docker compose run --rm train}, que antes actualizó los datos con el servicio \texttt{backfill}. La nueva versión obtuvo un MAE de 1.002 frente a 1.156 del modelo base, superó también a la versión 1 y la compuerta de calidad la promovió a producción. La versión 1 se conserva en el historial con \texttt{en\_produccion = 0}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\linewidth]{versionado_modelos_v2.png}
+\caption{Registro tras el reentrenamiento: la versión 2 pasa a producción y la versión 1 queda en el historial.}
+\end{figure}
+
+\section{Despliegue}
+
+El modelo en producción se sirve mediante una API construida con FastAPI (\texttt{api.py}) en su propio contenedor, con las rutas \texttt{/health}, \texttt{/modelo} y \texttt{/predict}. Al recibir una solicitud, la API carga la versión marcada como en producción en la tabla \texttt{modelos}. Las evidencias de esta etapa se presentan en el documento complementario \emph{Evidencias del funcionamiento del modelo desplegado}, disponible en la misma carpeta \texttt{docs/latex/} del repositorio.
+
+\section{Monitoreo}
+
+Cada predicción servida por la API se guarda en la tabla \texttt{predicciones} con la fecha de la solicitud, la versión del modelo, la moneda y el valor predicho. La columna \texttt{vol\_real} queda vacía hasta que transcurren los 7 días del horizonte; entonces \texttt{backfill.py} calcula la volatilidad real y la registra, lo que permite medir el error del modelo en producción. El dashboard muestra el número de predicciones servidas y evaluadas y ese error.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\linewidth]{monitoreo_predicciones.png}
+\caption{Tabla \texttt{predicciones}: una predicción por moneda con la versión 1 del modelo. \texttt{vol\_real} está vacía porque aún no transcurre el horizonte de 7 días.}
+\end{figure}
+
+\section{Automatización}
+
+El servicio \texttt{programador} ejecuta cada 24 horas la actualización de datos y un nuevo entrenamiento, sujeto a la compuerta de calidad. Además, GitHub Actions ejecuta las pruebas automáticas y construye la imagen de Docker en cada \emph{push} al repositorio.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{captura6_github_actions.png}
+\caption{Las seis ejecuciones de GitHub Actions, una por cada push al repositorio, completadas con éxito: pruebas automáticas y construcción de la imagen de Docker.}
+\end{figure}
+
+\section{Reproducibilidad}
+
+El proyecto se ejecuta con tres comandos, sin modificar el código fuente:
+
+\begin{lstlisting}
+git clone https://github.com/victorve-l/proyecto-crypto.git
+cd proyecto-crypto
+cp .env.example .env
+docker compose up -d --build
+\end{lstlisting}
+
+Las dependencias tienen versiones acotadas en \texttt{requirements.txt}, la configuración del modelo está en \texttt{params.yaml} y las contraseñas solo existen en el archivo \texttt{.env}, que no se incluye en el repositorio.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{captura2_docker_compose_ps.png}
+\caption{Salida de \texttt{docker compose ps}: los servicios permanentes están activos y MySQL está \emph{healthy}.}
+\end{figure}
+
+\end{document}

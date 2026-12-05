@@ -1,11 +1,11 @@
 # Predicción de volatilidad de criptomonedas con Random Forest, FastAPI y Docker
 
 **Autor:** Víctor De la Torre · Maestría en Ciencia de Datos, Universidad de Sonora
-**Materia:** Ciencia de Datos y sus Metodologías · Proyecto final
+**Materia:** Introducción a la Ciencia de Datos y sus Metodologías · Proyecto final
 
 📝 **Artículo en Medium:** [Predicción de volatilidad de criptomonedas con Random Forest, FastAPI y Docker](https://medium.com/@8772victorandre/predicci%C3%B3n-de-volatilidad-de-criptomonedas-con-random-forest-fastapi-y-docker-b30511e19173)
 
-📸 **Evidencias:** [EVIDENCIAS.md](EVIDENCIAS.md) (capturas de cada etapa de MLOps y del modelo desplegado)
+📸 **Evidencias:** [EVIDENCIAS.md](EVIDENCIAS.md) · PDF: [etapas de MLOps](docs/latex/evidencias_mlops.pdf) · [modelo desplegado](docs/latex/evidencias_modelo_desplegado.pdf)
 
 ---
 
@@ -157,6 +157,7 @@ FROM predicciones WHERE vol_real IS NOT NULL GROUP BY criptomoneda;
 ├── mysql/               # Esquemas SQL
 ├── tests/               # Pruebas automáticas (pytest)
 ├── docs/evidencias/     # Capturas de la ejecución (ver EVIDENCIAS.md)
+├── docs/latex/          # Documentos de evidencias en LaTeX y PDF
 ├── EVIDENCIAS.md        # Evidencias de cada etapa de MLOps
 ├── .github/workflows/   # Integración continua
 ├── Dockerfile

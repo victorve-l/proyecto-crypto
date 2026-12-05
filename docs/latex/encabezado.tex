@@ -1,0 +1,59 @@
+% Preámbulo común a los dos documentos de evidencias.
+% Compilar con XeLaTeX:  xelatex evidencias_mlops.tex
+\usepackage{fontspec}
+\usepackage{polyglossia}
+\setmainlanguage{spanish}
+\usepackage[letterpaper,margin=2.5cm]{geometry}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{caption}
+\usepackage{xcolor}
+\usepackage{fancyhdr}
+\usepackage{listings}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{../evidencias/}{./}}
+\definecolor{azul}{HTML}{0F2742}
+\definecolor{gris}{HTML}{46546A}
+\definecolor{fondo}{HTML}{F3F4F6}
+\hypersetup{colorlinks=true,urlcolor=azul,linkcolor=azul}
+\captionsetup{font=small,labelfont=bf,justification=centering}
+\captionsetup[table]{name=Tabla}
+\setlength{\parskip}{0.5em}
+\setlength{\parindent}{0pt}
+
+\lstset{basicstyle=\ttfamily\small,backgroundcolor=\color{fondo},frame=single,
+  rulecolor=\color{fondo},breaklines=true,columns=fullflexible,
+  literate={á}{{\'a}}1 {é}{{\'e}}1 {í}{{\'i}}1 {ó}{{\'o}}1 {ú}{{\'u}}1 {ñ}{{\~n}}1}
+
+\newcommand{\repo}{\url{https://github.com/victorve-l/proyecto-crypto}}
+\newcommand{\medium}{\href{https://medium.com/@8772victorandre/predicci\%C3\%B3n-de-volatilidad-de-criptomonedas-con-random-forest-fastapi-y-docker-b30511e19173}{Predicción de volatilidad de criptomonedas con Random Forest, FastAPI y Docker}}
+
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0.4pt}
+\fancyhead[L]{\small\color{gris} Víctor De la Torre · Maestría en Ciencia de Datos}
+\fancyhead[R]{\small\color{gris} Proyecto final}
+\fancyfoot[C]{\small\thepage}
+
+% Portada compacta
+\newcommand{\portada}[2]{%
+  \thispagestyle{empty}
+  \begin{center}
+    \includegraphics[height=2.6cm]{logo-unison.png}\hspace{1.5cm}\includegraphics[height=2.4cm]{logo-mcd.png}\\[1.2cm]
+    {\large Universidad de Sonora · Maestría en Ciencia de Datos}\\[0.2cm]
+    {\large Introducción a la Ciencia de Datos y sus Metodologías · Proyecto final}\\[1.2cm]
+    {\LARGE\bfseries\color{azul} #1}\\[0.4cm]
+    {\large #2}\\[1.2cm]
+    {\large Víctor De la Torre}\\[0.2cm]
+    {\large Diciembre 2026}
+  \end{center}
+  \vspace{1cm}
+  \noindent\fcolorbox{azul}{fondo}{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule}{%
+    \textbf{Ubicación en el repositorio de GitHub.} Este documento, su código fuente en \LaTeX{} y todas las capturas que contiene están también en el repositorio del proyecto: \repo. Las capturas se encuentran en la carpeta \texttt{docs/evidencias/}, los documentos en \texttt{docs/latex/} y un resumen de las evidencias en el archivo \texttt{EVIDENCIAS.md}.\\[0.3em]
+    \textbf{Artículo en Medium:} \medium.}}
+  \newpage
+}

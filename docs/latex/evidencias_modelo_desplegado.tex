@@ -1,0 +1,123 @@
+\documentclass[11pt]{article}
+\input{encabezado.tex}
+
+\begin{document}
+
+\portada{Evidencias del funcionamiento del modelo desplegado}{Predicción de volatilidad de criptomonedas con Random Forest, FastAPI y Docker}
+
+\section*{Introducción}
+
+Este documento presenta las evidencias de que el modelo de predicción de volatilidad está desplegado y en funcionamiento. El modelo, un Random Forest, se sirve mediante una API REST construida con FastAPI, que corre en su propio contenedor de Docker. El dashboard del proyecto y cualquier otro programa obtienen las predicciones a través de esa API. Las capturas se tomaron el 4 de diciembre de 2026.
+
+\section{Arquitectura del despliegue}
+
+El servicio \texttt{train} entrena el modelo y guarda el archivo \texttt{modelo\_vN.joblib} en el volumen de Docker \texttt{model\_store}. El servicio \texttt{api} lee ese volumen, carga la versión marcada como \emph{en producción} en la tabla \texttt{modelos} de MySQL y la expone en el puerto 8000. El dashboard (\texttt{dash}, puerto 8050) consulta la API para mostrar la predicción.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\linewidth]{diagrama_arquitectura.png}
+\caption{Arquitectura del sistema. El recuadro resaltado corresponde al modelo en producción servido por la API.}
+\end{figure}
+
+\section{Estado del servicio}
+
+La ruta \texttt{/health} confirma que la API está en funcionamiento y que tiene cargado un modelo.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.6\linewidth]{despliegue_health.png}
+\caption{Respuesta de \texttt{GET /health}: el servicio está activo con la versión 1 del modelo cargada.}
+\end{figure}
+
+\section{Rutas de la API}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\linewidth}{@{}l X@{}}
+\toprule
+\textbf{Ruta} & \textbf{Función} \\
+\midrule
+\texttt{GET /health} & Estado del servicio y versión del modelo cargado. \\
+\texttt{GET /modelo} & Métricas de la versión en producción. \\
+\texttt{GET /predict?moneda=\{moneda\}} & Volatilidad esperada de los próximos 7 días para \texttt{bitcoin}, \texttt{ethereum} o \texttt{solana}. \\
+\texttt{GET /docs} & Documentación interactiva generada por FastAPI. \\
+\bottomrule
+\end{tabularx}
+\caption{Rutas disponibles en \texttt{http://localhost:8000}.}
+\end{table}
+
+Al recibir una solicitud a \texttt{/predict}, la API toma los últimos 90 días de la moneda desde la tabla \texttt{precios\_diarios}, calcula las variables con el mismo módulo \texttt{features.py} usado en el entrenamiento, genera la predicción con el modelo cargado y la registra en la tabla \texttt{predicciones}.
+
+\section{Predicción servida por la API}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{captura4_api_predict.png}
+\caption{Solicitud \texttt{GET /predict?moneda=bitcoin} ejecutada desde \texttt{/docs}. El servidor responde con código 200.}
+\end{figure}
+
+La respuesta obtenida fue:
+
+\begin{lstlisting}
+{
+  "moneda": "bitcoin",
+  "fecha_base": "2026-12-05",
+  "horizonte_dias": 7,
+  "volatilidad_predicha_pct": 5.3802,
+  "volatilidad_ultimos_7d_pct": 7.3585,
+  "version_modelo": 1
+}
+\end{lstlisting}
+
+El modelo estima que, durante los 7 días posteriores al 5 de diciembre de 2026, el precio de Bitcoin variará en promedio alrededor de 5.38\,\% por día. Como comparación, la volatilidad observada en los últimos 7 días fue de 7.36\,\%.
+
+La API responde de la misma forma para las demás monedas. Para Solana, el modelo estimó una volatilidad de 5.28\,\% para los próximos 7 días, frente a 8.04\,\% observada en la semana anterior.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{despliegue_predict_solana.png}
+\caption{Respuesta de \texttt{GET /predict?moneda=solana} consultada directamente desde el navegador.}
+\end{figure}
+
+\section{Registro de solicitudes del servicio}
+
+Los registros del contenedor \texttt{api}, obtenidos con \texttt{docker compose logs api}, muestran las solicitudes recibidas y su código de respuesta. Todas las solicitudes a \texttt{/predict} y \texttt{/health} se respondieron con \texttt{200 OK}. Las líneas \texttt{UserWarning} son avisos informativos de pandas y no afectan el funcionamiento.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{despliegue_logs_api.png}
+\caption{Registros del servicio \texttt{api}: solicitudes a \texttt{/predict} para Ethereum y Solana y a \texttt{/health}, todas con código 200.}
+\end{figure}
+
+\section{Consumo desde el dashboard}
+
+El dashboard obtiene la predicción de la API y la muestra junto con la versión en producción, la comparación de errores con el modelo base y la evaluación del modelo en el periodo de prueba. El valor de 5.38\,\% coincide con la respuesta directa de la API.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\linewidth]{captura3_dashboard_modelo.png}
+\caption{Sección \emph{Modelo de volatilidad (MLOps)} del dashboard en \texttt{http://localhost:8050}.}
+\end{figure}
+
+\section{Actualización del modelo en producción}
+
+Cuando un reentrenamiento genera una versión que pasa la compuerta de calidad, la API la carga automáticamente en la siguiente solicitud, sin necesidad de reiniciar el contenedor. Las predicciones de este documento se generaron con la versión 1; después de un reentrenamiento, la versión 2 quedó en producción (ver el documento \emph{Evidencias de la aplicación de las etapas de MLOps}, sección de versionado).
+
+\section{Cómo verificar el despliegue}
+
+Con el proyecto en ejecución (\texttt{docker compose up -d --build}), el despliegue se puede comprobar con los siguientes pasos:
+
+\begin{enumerate}[itemsep=0pt]
+  \item Abrir \texttt{http://localhost:8000/health} y confirmar que responde con \texttt{"estado": "ok"}.
+  \item Abrir \texttt{http://localhost:8000/predict?moneda=bitcoin} y revisar la predicción.
+  \item Abrir \texttt{http://localhost:8050} y revisar la sección del modelo en el dashboard.
+  \item Consultar las predicciones registradas en MySQL:
+\end{enumerate}
+
+\begin{lstlisting}
+docker compose exec mysql mysql -u dash_user -p agricultura
+SELECT * FROM predicciones;
+\end{lstlisting}
+
+\end{document}
