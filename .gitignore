@@ -12,3 +12,5 @@ venv/
 
 # Proteger variables de entorno y contraseñas
 .env
+# Modelos entrenados (se generan con: docker compose run --rm train)
+modelos/

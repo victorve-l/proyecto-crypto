@@ -1,5 +1,9 @@
 .env
 .env.*
-mysql/
+.git/
+.github/
 __pycache__/
-README.md
+*.pyc
+modelos/
+tests/
+docs/

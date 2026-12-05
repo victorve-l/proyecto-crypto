@@ -25,7 +25,7 @@ def guardar_precios():
         host=os.environ.get("DB_HOST", "mysql"), # Si existe DB_HOST en Docker, úsalo; si no, usa "mysql" como host por defecto
         port=int(os.environ.get("DB_PORT", "3306")), # Si existe DB_PORT en Docker, úsalo; si no, usa 3306 como puerto por defecto
         user=os.environ.get("DB_USER", "dash_user"), 
-        password=os.environ.get("DB_PASSWORD", "DashDemo2026_local"),
+        password=os.environ["DB_PASSWORD"], # Se define en .env; no hay contraseñas en el código
         database=os.environ.get("DB_NAME", "agricultura"), # user, password y database son credenciales defeinidas en el archivo externo .env
     )
 
@@ -65,4 +65,4 @@ if __name__ == "__main__": # Si este script se ejecuta directamente (no se impor
   # Bucle infinito para consultar la API periódicamente
   while True:
     guardar_precios() # Llamada a la función que consulta la API y guarda los datos en la base de datos
-    time.sleep(30)  # Consulta cada 30 segundos
+    time.sleep(60)  # Consulta cada 60 segundos (respeta el límite mensual de la API)
