@@ -5,6 +5,8 @@
 
 📝 **Artículo en Medium:** [Predicción de volatilidad de criptomonedas con Random Forest, FastAPI y Docker](https://medium.com/@8772victorandre/predicci%C3%B3n-de-volatilidad-de-criptomonedas-con-random-forest-fastapi-y-docker-b30511e19173)
 
+📸 **Evidencias:** [EVIDENCIAS.md](EVIDENCIAS.md) (capturas de cada etapa de MLOps y del modelo desplegado)
+
 ---
 
 ## 1. Problema
@@ -154,6 +156,8 @@ FROM predicciones WHERE vol_real IS NOT NULL GROUP BY criptomoneda;
 ├── params.yaml          # Configuración del pipeline
 ├── mysql/               # Esquemas SQL
 ├── tests/               # Pruebas automáticas (pytest)
+├── docs/evidencias/     # Capturas de la ejecución (ver EVIDENCIAS.md)
+├── EVIDENCIAS.md        # Evidencias de cada etapa de MLOps
 ├── .github/workflows/   # Integración continua
 ├── Dockerfile
 ├── compose.yaml
