@@ -1,0 +1,21 @@
+# Configuración del pipeline de MLOps (datos, variables y modelo).
+# Cambiar un valor aquí y volver a ejecutar `docker compose run --rm train`
+# genera una nueva versión del modelo, registrada en la tabla `modelos`.
+
+datos:
+  monedas: [bitcoin, ethereum, solana]
+  dias_historico: 365        # Máximo disponible en el plan gratuito de CoinGecko
+  pausa_entre_llamadas_s: 4  # Para respetar el límite de llamadas de la API
+
+variables:
+  ventanas_volatilidad: [7, 14, 30]
+  horizonte_dias: 7          # Se predice la volatilidad de los próximos 7 días
+
+entrenamiento:
+  proporcion_prueba: 0.2     # Último 20 % de las fechas (separación temporal)
+  semilla: 42
+  modelo:
+    algoritmo: RandomForestRegressor
+    n_estimators: 300
+    max_depth: 8
+    min_samples_leaf: 5
