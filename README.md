@@ -1,17 +1,17 @@
-# Predicción de volatilidad de criptomonedas con MLOps
+# Predicción de volatilidad de criptomonedas con Random Forest, FastAPI y Docker
 
 **Autor:** Víctor De la Torre · Maestría en Ciencia de Datos, Universidad de Sonora
 **Materia:** Ciencia de Datos y sus Metodologías · Proyecto final
 
-📝 **Artículo en Medium:** [ENLACE_A_MEDIUM](ENLACE_A_MEDIUM)
+📝 **Artículo en Medium:** [Predicción de volatilidad de criptomonedas con Random Forest, FastAPI y Docker](https://medium.com/@8772victorandre/predicci%C3%B3n-de-volatilidad-de-criptomonedas-con-random-forest-fastapi-y-docker-b30511e19173)
 
 ---
 
 ## 1. Problema
 
-Las criptomonedas son activos muy volátiles: su precio puede moverse más de 5 % en un día. Para medir el riesgo de una inversión no basta con saber el precio actual; importa **cuánto se espera que se mueva** en los próximos días.
+Las criptomonedas son activos muy volátiles: su precio puede moverse más de 5 % en un día. Para medir el riesgo de una inversión no basta con saber el precio actual; importa cuánto se espera que se mueva en los próximos días.
 
-Este proyecto predice la **volatilidad de los próximos 7 días** (desviación estándar de los rendimientos diarios, en %) de **Bitcoin, Ethereum y Solana**, y lo hace como una solución completa de MLOps: obtención automática de datos, entrenamiento reproducible, registro de versiones del modelo, despliegue en una API, monitoreo y reentrenamiento automático, todo contenerizado con Docker.
+Este proyecto predice la volatilidad de los próximos 7 días (desviación estándar de los rendimientos diarios, en %) de Bitcoin, Ethereum y Solana, y lo hace como una solución completa de MLOps: obtención automática de datos, entrenamiento reproducible, registro de versiones del modelo, despliegue en una API, monitoreo y reentrenamiento automático, todo contenerizado con Docker.
 
 Parte de un prototipo previo (monitoreo de precios en vivo con Dash + MySQL), que se conserva y se amplía.
 
@@ -92,9 +92,9 @@ docker compose down -v                             # Apagar y borrar todo para e
 | 1. Definición del problema | Predecir la volatilidad de 7 días (regresión) y compararla con un modelo base | Esta sección y el artículo |
 | 2. Obtención de datos | [`backfill.py`](backfill.py): descarga idempotente desde `/coins/{id}/market_chart` | Tabla `precios_diarios`, `docker compose logs backfill` |
 | 3. Validación y preparación | [`features.py`](features.py): elimina duplicados, nulos y precios inválidos; calcula rendimientos, volatilidad de 7/14/30 días, momentum y volumen relativo | Pruebas en [`tests/`](tests/test_pipeline.py) |
-| 4. Entrenamiento | [`train.py`](train.py): Random Forest con separación **temporal** (el último 20 % de las fechas es prueba, para no usar el futuro) | `docker compose logs train` |
-| 5. Evaluación | MAE, RMSE y R² contra el **modelo base de persistencia** (volatilidad futura = volatilidad de los últimos 7 días) | Tabla `predicciones_prueba` y gráfica del dashboard |
-| 6. Versionado y registro | Cada entrenamiento guarda `modelo_vN.joblib` + métricas y se registra en la tabla `modelos`. **Compuerta de calidad:** solo pasa a producción si supera al modelo base y no empeora a la versión actual | `SELECT * FROM modelos;` |
+| 4. Entrenamiento | [`train.py`](train.py): Random Forest con separación temporal (el último 20 % de las fechas es prueba, para no usar el futuro) | `docker compose logs train` |
+| 5. Evaluación | MAE, RMSE y R² contra el modelo base de persistencia (volatilidad futura = volatilidad de los últimos 7 días) | Tabla `predicciones_prueba` y gráfica del dashboard |
+| 6. Versionado y registro | Cada entrenamiento guarda `modelo_vN.joblib` + métricas y se registra en la tabla `modelos`. Compuerta de calidad: solo pasa a producción si supera al modelo base y no empeora a la versión actual | `SELECT * FROM modelos;` |
 | 7. Configuración reproducible | [`params.yaml`](params.yaml) (datos, variables e hiperparámetros), semilla fija, dependencias con versiones acotadas | `requirements.txt`, `params.yaml` |
 | 8. Despliegue | [`api.py`](api.py): FastAPI con `/health`, `/modelo` y `/predict` | http://localhost:8000/docs |
 | 9. Monitoreo | Cada predicción se guarda en `predicciones`; 7 días después `backfill` completa el valor real y el dashboard muestra el MAE en producción | Sección "Modelo" del dashboard |
