@@ -1,3 +1,24 @@
+# Orquestación completa del proyecto. Un solo comando levanta todo:
+#   docker compose up -d --build
+# Orden de arranque:
+#   mysql (healthy) -> backfill (descarga datos) -> train (entrena y registra modelo)
+#   -> api (sirve el modelo) + dash (dashboard) + ingesta (precios en vivo) + programador (reentrenamiento diario)
+
+x-db-env: &db-env
+  DB_HOST: mysql
+  DB_PORT: "3306"
+  DB_NAME: agricultura
+  DB_USER: dash_user
+  DB_PASSWORD: ${MYSQL_PASSWORD:?Define MYSQL_PASSWORD en .env}
+
+x-app: &app
+  build: .
+  image: crypto-mlops:local
+  environment:
+    <<: *db-env
+    COINGECKO_API_KEY: ${COINGECKO_API_KEY:-}
+    DIR_MODELOS: /app/modelos
+
 services:
   mysql:
     image: mysql:8.4
@@ -17,35 +38,74 @@ services:
       start_period: 30s
     restart: unless-stopped
 
+  # Etapa de datos: descarga 1 año de precios diarios (se ejecuta y termina)
+  backfill:
+    <<: *app
+    command: ["python", "backfill.py"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: "no"
+
+  # Etapa de entrenamiento, evaluación y registro del modelo (se ejecuta y termina)
+  train:
+    <<: *app
+    command: ["python", "train.py"]
+    volumes:
+      - model_store:/app/modelos
+    depends_on:
+      backfill:
+        condition: service_completed_successfully
+    restart: "no"
+
+  # Etapa de despliegue: API REST con el modelo en producción
+  api:
+    <<: *app
+    command: ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - model_store:/app/modelos
+    depends_on:
+      train:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # Dashboard: precios en vivo + predicción y monitoreo del modelo
   dash:
-    build: .
-    image: dash-crypto:local
+    <<: *app
     ports:
       - "127.0.0.1:8050:8050"
     environment:
-      DB_HOST: mysql
-      DB_PORT: "3306"
-      DB_NAME: agricultura
-      DB_USER: dash_user
-      DB_PASSWORD: ${MYSQL_PASSWORD:?Define MYSQL_PASSWORD en .env}
+      <<: *db-env
+      API_URL: http://api:8000
+    depends_on:
+      mysql:
+        condition: service_healthy
+      api:
+        condition: service_started
+    restart: unless-stopped
+
+  # Ingesta de precios en vivo cada 60 s (proyecto original)
+  ingesta:
+    <<: *app
+    command: ["python", "ingesta.py"]
     depends_on:
       mysql:
         condition: service_healthy
     restart: unless-stopped
 
-  ingesta:
-    build: .
-    command: ["python", "ingesta.py"]
-    environment:
-      DB_HOST: mysql
-      DB_PORT: "3306"
-      DB_NAME: agricultura
-      DB_USER: dash_user
-      DB_PASSWORD: ${MYSQL_PASSWORD:?Define MYSQL_PASSWORD en .env}
+  # Automatización: cada 24 h actualiza los datos y reentrena el modelo
+  programador:
+    <<: *app
+    command: ["python", "programador.py"]
+    volumes:
+      - model_store:/app/modelos
     depends_on:
-      mysql:
-        condition: service_healthy
+      train:
+        condition: service_completed_successfully
     restart: unless-stopped
 
 volumes:
   mysql_data:
+  model_store:
