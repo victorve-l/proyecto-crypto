@@ -1,215 +1,151 @@
-# Prototipo de Monitoreo y Visualización de Criptomonedas en Tiempo Real
-**Autor:** Víctor De la Torre  
-*Desarrollo de un prototipo de visualización de datos utilizando Docker, API y bases de datos.*
+# Predicción de volatilidad de criptomonedas con MLOps
+
+**Autor:** Víctor De la Torre · Maestría en Ciencia de Datos, Universidad de Sonora
+**Materia:** Ciencia de Datos y sus Metodologías · Proyecto final
+
+📝 **Artículo en Medium:** [ENLACE_A_MEDIUM](ENLACE_A_MEDIUM)
 
 ---
 
-## 1. Problemática o necesidad que busca atender el proyecto
+## 1. Problema
 
-Las criptomonedas son activos digitales que permiten realizar transacciones directamente a través de una plataforma en línea, empleando mecanismos criptográficos para garantizar la seguridad de las operaciones, regular la emisión de nuevas unidades y validar transferencias de forma descentralizada.
+Las criptomonedas son activos muy volátiles: su precio puede moverse más de 5 % en un día. Para medir el riesgo de una inversión no basta con saber el precio actual; importa **cuánto se espera que se mueva** en los próximos días.
 
-Debido a su alta volatilidad y a que sus precios fluctúan continuamente en los mercados internacionales, resulta fundamental contar con mecanismos automatizados de monitoreo y registro histórico. En este proyecto se desarrolló un **pipeline desacoplado en microservicios contenerizados con Docker** que extrae cotizaciones de mercado en tiempo real de distintos criptoactivos, las persiste en una base de datos relacional y las presenta en una interfaz analítica interactiva para apoyar la toma de decisiones.
+Este proyecto predice la **volatilidad de los próximos 7 días** (desviación estándar de los rendimientos diarios, en %) de **Bitcoin, Ethereum y Solana**, y lo hace como una solución completa de MLOps: obtención automática de datos, entrenamiento reproducible, registro de versiones del modelo, despliegue en una API, monitoreo y reentrenamiento automático, todo contenerizado con Docker.
 
----
+Parte de un prototipo previo (monitoreo de precios en vivo con Dash + MySQL), que se conserva y se amplía.
 
-## 2. API seleccionada y datos extraídos
-
-Se utilizó la API pública de **[CoinGecko](https://docs.coingecko.com/)** para extraer cotizaciones de tres activos principales:
-* **Bitcoin (BTC)**
-* **Ethereum (ETH)**
-* **Solana (SOL)**
-
-### Consulta HTTP
-Se realizan peticiones `HTTP GET` periódicas al siguiente endpoint:
-```text
-[https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana&vs_currencies=usd&include_24hr_vol=true&include_24hr_change=true](https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana&vs_currencies=usd&include_24hr_vol=true&include_24hr_change=true)
-```
-
-### Métricas recolectadas
-* **`usd`**: Precio spot o valor actual del activo en dólares estadounidenses.
-* **`usd_24h_vol`**: Volumen total negociado en USD en las últimas 24 horas continuas.
-* **`usd_24h_change`**: Variación porcentual del precio respecto a las últimas 24 horas.
-
----
-
-## 3. Arquitectura de la solución y función de cada contenedor
-
-El sistema se orquesta mediante **Docker Compose**, aislando las responsabilidades en tres contenedores independientes interconectados a través de una red privada virtual:
+## 2. Arquitectura
 
 ```mermaid
-flowchart TD
-    API[" CoinGecko API"] -->|"HTTP GET (cada 30 s)"| INGESTA["Contenedor Ingesta\n(Python Daemon Worker)"]
-    INGESTA -->|"Inserción SQL (cada 30 s)"| MYSQL[("Contenedor Base de Datos\n(MySQL 8.4)")]
-    MYSQL <-->|"Persistencia física"| VOLUMEN[("Volumen de datos\n(mysql_data)")]
-    MYSQL -->|"Consulta SELECT (cada 10 s)"| DASH["Contenedor Visualización\n(Gunicorn + Dash)"]
-    DASH -->|"Puerto 8050"| WEB["Navegador Web"]
+flowchart LR
+    CG["CoinGecko API"] -->|"1 año de precios diarios"| BF["backfill<br/>(obtención de datos)"]
+    CG -->|"precio en vivo cada 60 s"| ING["ingesta"]
+    BF --> DB[("MySQL 8.4")]
+    ING --> DB
+    DB --> TR["train<br/>(entrenamiento, evaluación<br/>y registro)"]
+    TR -->|"modelo_vN.joblib"| VOL[("volumen<br/>model_store")]
+    TR -->|"métricas y versión"| DB
+    VOL --> API["api (FastAPI)<br/>/predict"]
+    API -->|"registra predicciones"| DB
+    API --> DASH["dash<br/>localhost:8050"]
+    DB --> DASH
+    PRG["programador<br/>(cada 24 h)"] -.->|"backfill + train"| TR
 ```
 
+| Servicio | Función | Se ejecuta |
+|---|---|---|
+| `mysql` | Base de datos: precios, registro de modelos y predicciones | Siempre |
+| `backfill` | Descarga 1 año de precios diarios (3 llamadas a la API) | Una vez al arrancar |
+| `train` | Valida datos, crea variables, entrena, evalúa y registra el modelo | Una vez al arrancar |
+| `api` | Sirve el modelo en producción (FastAPI, puerto 8000) | Siempre |
+| `dash` | Dashboard con precios en vivo, predicción y monitoreo (puerto 8050) | Siempre |
+| `ingesta` | Precio en vivo cada 60 s (prototipo original) | Siempre |
+| `programador` | Reentrena automáticamente cada 24 h | Siempre |
 
-### Detalle de los microservicios
+## 3. Cómo reproducirlo
 
-* **Contenedor Ingesta (`proyecto-crypto-ingesta-1`):**  
-  Construido a partir de una imagen ligera (`python:3.12-slim`). Ejecuta en segundo plano el script `ingesta.py`. Cada 30 segundos consulta la API de CoinGecko, procesa la respuesta JSON y ejecuta sentencias `INSERT` parametrizadas en MySQL con manejo de excepciones para tolerar interrupciones de red.
+**Requisitos:** [Git](https://git-scm.com/) y [Docker Desktop](https://www.docker.com/products/docker-desktop/). No necesitas Python ni MySQL instalados.
 
-* **Contenedor Base de Datos (`proyecto-crypto-mysql-1`):**  
-  Ejecuta la imagen oficial `mysql:8.4`. Al iniciar por primera vez ejecuta el script de inicialización `01-init.sql` para crear la base de datos `agricultura` y la tabla `precios_crypto`. Emplea un volumen persistente de Docker (`mysql_data`) para conservar los registros históricos aunque los contenedores se detengan o reinicien.
-
-* **Contenedor Visualización (`proyecto-crypto-dash-1`):**  
-  Sirve la aplicación analítica construida con Dash/Plotly mediante el servidor WSGI **Gunicorn** sobre el puerto `8050`. Consulta la base de datos MySQL periódicamente (polling reactivo cada 10 segundos) y redibuja la curva temporal de precios según el activo seleccionado en la interfaz.
-
----
-
-## 4. Diseño de la base de datos
-
-* **Motor DBMS:** MySQL 8.4 Server  
-* **Base de datos:** `agricultura`  
-* **Tabla:** `precios_crypto`  
-
-### Diccionario de datos
-
-| Campo | Tipo de Dato | Modificadores | Descripción |
-| :--- | :--- | :--- | :--- |
-| **`id`** | `BIGINT UNSIGNED` | `PRIMARY KEY, AUTO_INCREMENT` | Identificador único y secuencial de cada registro |
-| **`fecha`** | `DATETIME` | `NOT NULL, INDEX idx_fecha` | Marca de tiempo precisa de la captura (`AAAA-MM-DD HH:MM:SS`) |
-| **`criptomoneda`** | `VARCHAR(50)` | `NOT NULL, INDEX idx_crypto` | Nombre del criptoactivo (`bitcoin`, `ethereum`, `solana`) |
-| **`precio_usd`** | `DOUBLE` | `NOT NULL` | Cotización spot del activo en dólares |
-| **`volumen_24h`** | `DOUBLE` | `NOT NULL` | Monto acumulado en USD operado en las últimas 24 horas |
-| **`cambio_24h`** | `DOUBLE` | `NOT NULL` | Variación porcentual del precio frente a las 24 horas previas |
-
-> El esquema completo está en [`mysql/01-init.sql`](mysql/01-init.sql). Si cambias la tabla, actualiza también esta sección.
-
----
-
-## 5. Demostración del prototipo y comandos de verificación
-
-A continuación se detallan los pasos para auditar el ciclo completo de los datos (**obtención**, **almacenamiento** y **visualización**):
-
-### 1. Verificar estado de los contenedores
-```powershell
-docker compose ps
-```
-Comprueba que los tres servicios (`dash`, `ingesta` y `mysql`) se encuentren en estado de ejecución (`Up` y `healthy`).
-
-### 2. Verificar la obtención de datos en tiempo real
-```powershell
-docker compose logs ingesta --tail 10
-```
-Muestra las últimas transacciones realizadas por el worker hacia la API externa y su confirmación de escritura.
-
-### 3. Verificar el almacenamiento físico en MySQL
-```powershell
-docker compose exec mysql mysql -u dash_user -p agricultura
-```
-*Contraseña:* `DashDemo2026_local`
-
-Dentro del prompt interactivo de MySQL:
-```sql
-SELECT id, fecha, criptomoneda, precio_usd FROM precios_crypto ORDER BY id DESC LIMIT 3;
-```
-Permite auditar las últimas filas guardadas en disco. Para salir: `exit;`.
-
-### 4. Visualización en el navegador web
-Acceder desde cualquier navegador local a:  
-**`http://localhost:8050`**
-
-* Menú desplegable para alternar dinámicamente entre Bitcoin, Ethereum y Solana.
-* Gráfica reactiva construida en Plotly que actualiza sus series temporales automáticamente sin recargar la página.
-
----
-
-## 6. Ciclo de ejecución rápida (Script de demostración)
-
-```powershell
-# Levantar el entorno completo en segundo plano
-docker compose up -d
-
-# Validar contenedores activos
-docker compose ps
-
-# Inspeccionar logs de recolección
-docker compose logs ingesta --tail 10
-
-# Consultar directamente la base de datos
-docker compose exec mysql mysql -u dash_user -p agricultura
-# (Ingresar contraseña: DashDemo2026_local y correr query SELECT)
-
-# Apagar y desmontar los servicios conservando los datos
-docker compose down
-```
-
-## Cómo ejecutar el proyecto localmente
-
-Sigue estos pasos para clonar y levantar el pipeline completo en tu máquina local.
-
-### Prerrequisitos
-Solo necesitas tener instaladas las siguientes herramientas:
-* [Git](https://git-scm.com/) (o GitHub Desktop)
-* [Docker Desktop](https://www.docker.com/products/docker-desktop/) (con Docker Compose activo)
-
-> **Nota:** No es necesario tener instalados localmente Python ni MySQL, ya que todos los servicios y sus dependencias se ejecutan dentro de los contenedores aislados de Docker.
-
----
-
-### Pasos de instalación y despliegue
-
-#### 1. Clonar el repositorio
-Abre una terminal y clona el proyecto en tu computadora:
 ```bash
-git clone [https://github.com/tu-usuario/proyecto-crypto.git](https://github.com/tu-usuario/proyecto-crypto.git)
+# 1. Clonar
+git clone https://github.com/victorve-l/proyecto-crypto.git
 cd proyecto-crypto
-```
 
-#### 2. Configurar las variables de entorno
-El proyecto incluye un archivo de plantilla `.env.example` con las credenciales de demostración local. Debes generar tu archivo `.env` a partir de esta plantilla:
+# 2. Crear el archivo de variables de entorno (y cambiar las contraseñas si quieres)
+cp .env.example .env            # Windows PowerShell: Copy-Item .env.example .env
 
-* **En Windows (PowerShell):**
-  ```powershell
-  Copy-Item .env.example .env
-  ```
-* **En Linux / macOS:**
-  ```bash
-  cp .env.example .env
-  ```
-
-*(Opcionalmente, puedes editar el archivo `.env` resultante si deseas personalizar las contraseñas).*
-
-#### 3. Levantar los servicios con Docker Compose
-Asegúrate de que **Docker Desktop** esté abierto y ejecutándose en segundo plano. Luego, en la raíz del proyecto, corre:
-```bash
+# 3. Construir y levantar todo
 docker compose up -d --build
 ```
-Este comando:
-1. Compila la imagen ligera de Python e instala las dependencias (`requirements.txt`).
-2. Descarga la imagen oficial de MySQL 8.4 y ejecuta automáticamente el script de inicialización (`01-init.sql`).
-3. Monta el volumen de persistencia física (`mysql_data`).
-4. Enciende los tres contenedores (`mysql`, `ingesta` y `dash`) en segundo plano.
 
-#### 4. Acceder al Dashboard
-Una vez levantados los servicios, abre tu navegador web e ingresa a:  
-👉 **`http://localhost:8050`**
+La primera vez tarda unos minutos: construye la imagen, descarga el histórico y entrena el modelo. Para seguir el avance:
 
----
+```bash
+docker compose logs -f backfill train
+```
 
-### Comandos de gestión y verificación
+Cuando `train` termine, abre:
 
-* **Comprobar el estado de los contenedores:**
-  ```bash
-  docker compose ps
-  ```
-* **Monitorear en vivo la ingesta desde la API (CoinGecko):**
-  ```bash
-  docker compose logs ingesta -f
-  ```
-* **Consultar los registros guardados en la base de datos:**
-  ```bash
-  docker compose exec mysql mysql -u dash_user -p agricultura
-  ```
-  *(Ingresa la contraseña definida en tu `.env`, por defecto: `DashDemo2026_local`)*.  
-  Luego ejecuta:
-  ```sql
-  SELECT id, fecha, criptomoneda, precio_usd FROM precios_crypto ORDER BY id DESC LIMIT 5;
-  ```
-* **Detener el sistema (conservando los datos históricos):**
-  ```bash
-  docker compose down
-  ```
+- **Dashboard:** http://localhost:8050
+- **API (documentación interactiva):** http://localhost:8000/docs
+- **Predicción directa:** http://localhost:8000/predict?moneda=bitcoin
+
+> **Nota de red:** algunas redes institucionales bloquean CoinGecko (error 403). Si `backfill` falla, usa otra red. Opcionalmente puedes poner una clave gratuita de CoinGecko en `COINGECKO_API_KEY` dentro de `.env`.
+
+### Comandos útiles
+
+```bash
+docker compose ps                                  # Estado de los servicios
+docker compose run --rm backfill                   # Actualizar los datos
+docker compose run --rm train                      # Reentrenar (genera una nueva versión)
+docker compose logs train                          # Métricas del último entrenamiento
+docker compose exec mysql mysql -u dash_user -p agricultura   # Consultar MySQL (contraseña: la de tu .env)
+docker compose down                                # Apagar (conserva datos y modelos)
+docker compose down -v                             # Apagar y borrar todo para empezar de cero
+```
+
+## 4. Etapas de MLOps y dónde se implementa cada una
+
+| Etapa | Implementación | Evidencia |
+|---|---|---|
+| 1. Definición del problema | Predecir la volatilidad de 7 días (regresión) y compararla con un modelo base | Esta sección y el artículo |
+| 2. Obtención de datos | [`backfill.py`](backfill.py): descarga idempotente desde `/coins/{id}/market_chart` | Tabla `precios_diarios`, `docker compose logs backfill` |
+| 3. Validación y preparación | [`features.py`](features.py): elimina duplicados, nulos y precios inválidos; calcula rendimientos, volatilidad de 7/14/30 días, momentum y volumen relativo | Pruebas en [`tests/`](tests/test_pipeline.py) |
+| 4. Entrenamiento | [`train.py`](train.py): Random Forest con separación **temporal** (el último 20 % de las fechas es prueba, para no usar el futuro) | `docker compose logs train` |
+| 5. Evaluación | MAE, RMSE y R² contra el **modelo base de persistencia** (volatilidad futura = volatilidad de los últimos 7 días) | Tabla `predicciones_prueba` y gráfica del dashboard |
+| 6. Versionado y registro | Cada entrenamiento guarda `modelo_vN.joblib` + métricas y se registra en la tabla `modelos`. **Compuerta de calidad:** solo pasa a producción si supera al modelo base y no empeora a la versión actual | `SELECT * FROM modelos;` |
+| 7. Configuración reproducible | [`params.yaml`](params.yaml) (datos, variables e hiperparámetros), semilla fija, dependencias con versiones acotadas | `requirements.txt`, `params.yaml` |
+| 8. Despliegue | [`api.py`](api.py): FastAPI con `/health`, `/modelo` y `/predict` | http://localhost:8000/docs |
+| 9. Monitoreo | Cada predicción se guarda en `predicciones`; 7 días después `backfill` completa el valor real y el dashboard muestra el MAE en producción | Sección "Modelo" del dashboard |
+| 10. Automatización | [`programador.py`](programador.py) reentrena cada 24 h; [GitHub Actions](.github/workflows/ci.yml) ejecuta pruebas y construye la imagen en cada push | Pestaña *Actions* del repositorio |
+
+## 5. Base de datos
+
+Base `agricultura` en MySQL 8.4 (nombre heredado del prototipo base del curso). Esquemas en [`mysql/01-init.sql`](mysql/01-init.sql) y [`mysql/02-mlops.sql`](mysql/02-mlops.sql).
+
+| Tabla | Contenido |
+|---|---|
+| `precios_crypto` | Precios en vivo cada 60 s (prototipo original) |
+| `precios_diarios` | Histórico diario: fecha, moneda, precio, volumen, capitalización (llave primaria compuesta) |
+| `modelos` | Registro de versiones: fecha, algoritmo, hiperparámetros, métricas, ruta del artefacto, `en_produccion` |
+| `predicciones_prueba` | Predicciones de cada versión en el conjunto de prueba (real, modelo y modelo base) |
+| `predicciones` | Predicciones servidas por la API y su valor real cuando madura (monitoreo) |
+
+Consultas de ejemplo:
+
+```sql
+-- Historial de versiones del modelo y su mejora frente al modelo base
+SELECT version, fecha_entrenamiento, ROUND(mae, 3) AS mae, ROUND(mae_baseline, 3) AS mae_base,
+       ROUND((1 - mae / mae_baseline) * 100, 1) AS mejora_pct, en_produccion
+FROM modelos ORDER BY version;
+
+-- Error del modelo en producción por moneda
+SELECT criptomoneda, COUNT(*) AS evaluadas, ROUND(AVG(ABS(vol_real - vol_predicha)), 3) AS mae
+FROM predicciones WHERE vol_real IS NOT NULL GROUP BY criptomoneda;
+```
+
+## 6. Estructura del repositorio
+
+```
+├── backfill.py          # Obtención de datos históricos
+├── features.py          # Validación y variables (compartido por train y api)
+├── train.py             # Entrenamiento, evaluación, versionado y registro
+├── api.py               # API de predicción (FastAPI)
+├── programador.py       # Reentrenamiento automático
+├── app.py               # Dashboard (Dash)
+├── ingesta.py           # Precios en vivo (prototipo original)
+├── db.py                # Conexión a MySQL
+├── params.yaml          # Configuración del pipeline
+├── mysql/               # Esquemas SQL
+├── tests/               # Pruebas automáticas (pytest)
+├── .github/workflows/   # Integración continua
+├── Dockerfile
+├── compose.yaml
+├── requirements.txt
+└── .env.example         # Plantilla de variables (el .env real no se sube)
+```
+
+## 7. Seguridad
+
+Las contraseñas solo existen en el archivo `.env`, que está en `.gitignore`. El código las lee de variables de entorno y no contiene credenciales. Los puertos se publican solo en `127.0.0.1`.
